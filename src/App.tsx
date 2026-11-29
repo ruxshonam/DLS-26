@@ -377,6 +377,7 @@ export default function App() {
           opponentTeam={opponentTeam}
           playMode={playMode}
           onChangePlayMode={setPlayMode}
+          onSelectUserTeam={handleUpdateUserTeam}
           onSelectOpponent={setOpponentTeam}
           onStartMode={m => launchMatch(m, opponentTeam, null)}
           onOpenTeamManagement={() => setShowSquadModal(true)}

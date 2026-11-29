@@ -524,7 +524,7 @@ export class GameEngine {
         onlineMatchClient.sendRelay({ action: 'guest_input', input: { moveX: 0, moveZ: 0, sprint: false, action: 'shoot', power: 0.72 } });
       } else {
         this.isChargingShoot = true;
-        this.shootCharge = 0.22;
+        this.shootCharge = 0.52;
       }
     }
     if (e.code === 'KeyX' && !e.repeat) {
@@ -665,11 +665,9 @@ export class GameEngine {
     }
 
     const distToBall = actor.pos.distanceTo(this.ball.pos);
-    if (distToBall > 2.65) {
-      // Auto switch if far away on pass/through
-      if (action === 'pass' || action === 'through') {
-        this.switchControlledPlayer(isHome);
-      }
+    if (distToBall > 3.6) {
+      // Auto switch to closest player if far away, and if nearby opponent has ball perform clean standing poke/steal
+      this.switchControlledPlayer(isHome);
       return;
     }
 
@@ -679,20 +677,22 @@ export class GameEngine {
 
     if (action === 'shoot') {
       const shootAttr = actor.data.attributes.shooting / 100;
-      const aimZ = Math.sin(actor.rotY) * 1.2 + Math.cos(actor.rotY) * 3.8;
+      // Guided aim toward goal mouth based on player's facing Z direction
+      const facingZ = Math.cos(actor.rotY);
+      const targetGoalZ = Math.max(-3.15, Math.min(3.15, this.ball.pos.z * 0.25 + facingZ * 2.8));
       const dx = goalX - this.ball.pos.x;
-      const dz = Math.max(-3.6, Math.min(3.6, this.ball.pos.z * 0.4 + (aimZ - this.ball.pos.z) * 0.35)) - this.ball.pos.z;
+      const dz = targetGoalZ - this.ball.pos.z;
       const len = Math.max(0.1, Math.hypot(dx, dz));
-      const speed = 19 + power * 18 * (0.85 + shootAttr * 0.3);
-      const lift = 2.8 + power * 5.8;
+      const speed = 22 + power * 15 * (0.9 + shootAttr * 0.25);
+      const lift = 2.2 + power * 4.4;
 
-      this.ball.kick((dx / len) * speed, lift, (dz / len) * speed, isHome, actor.data.name, teamName, (Math.random() - 0.5) * 1.4);
+      this.ball.kick((dx / len) * speed, lift, (dz / len) * speed, isHome, actor.data.name, teamName, facingZ * 0.45);
       if (isHome) {
         this.stats.homeShots++;
-        if (Math.abs(dz) < 6) this.stats.homeShotsOnTarget++;
+        if (Math.abs(targetGoalZ) < 3.6) this.stats.homeShotsOnTarget++;
       } else {
         this.stats.awayShots++;
-        if (Math.abs(dz) < 6) this.stats.awayShotsOnTarget++;
+        if (Math.abs(targetGoalZ) < 3.6) this.stats.awayShotsOnTarget++;
       }
       commentatorEngine.commentShot(actor.data.name);
       this.callbacks.onScoreUpdate({ ...this.stats });
@@ -836,15 +836,15 @@ export class GameEngine {
   private getDifficultyFactor(): number {
     switch (this.settings.difficulty) {
       case 'amateur':
-        return 0.65;
+        return 0.54;
       case 'pro':
-        return 0.85;
+        return 0.72;
       case 'world_class':
-        return 1.02;
+        return 0.92;
       case 'legendary':
-        return 1.18;
+        return 1.12;
       default:
-        return 0.88;
+        return 0.72;
     }
   }
 
@@ -1089,11 +1089,20 @@ export class GameEngine {
       this.handleOutOfBounds(result.outOfBounds);
     }
 
-    // Auto-switch closest defender when not holding ball
-    if (this.settings.autoSwitch && this.ball.lastTouchIsHome === false) {
+    // Smooth auto-switch to the teammate closest to the ball when defending or chasing loose balls
+    if (this.settings.autoSwitch) {
       const curr = this.homePlayers[this.controlledHomeIdx];
-      if (curr && curr.pos.distanceTo(this.ball.pos) > 12) {
-        this.switchControlledPlayer(true);
+      const currDist = curr ? curr.pos.distanceTo(this.ball.pos) : Infinity;
+      if (currDist > 5.5 && this.ball.lastTouchIsHome !== true) {
+        let closestDist = currDist;
+        this.homePlayers.forEach((p, idx) => {
+          if (idx === 0 || p.redCarded) return;
+          const d = p.pos.distanceTo(this.ball.pos);
+          if (d < closestDist) closestDist = d;
+        });
+        if (closestDist < currDist * 0.78) {
+          this.switchControlledPlayer(true);
+        }
       }
     }
 
@@ -1383,7 +1392,8 @@ export class GameEngine {
         }
       }
 
-      p.vel.lerp(desiredVel, Math.min(1, dt * 8));
+      // Smooth player acceleration for effortless arcade-DLS control
+      p.vel.lerp(desiredVel, Math.min(1, dt * (isControlledHuman ? 13 : 7.5)));
       p.pos.addScaledVector(p.vel, dt);
 
       // Gentle player-player separation
@@ -1399,12 +1409,20 @@ export class GameEngine {
         }
       }
 
-      // Close-range automatic dribble touch
-      if (idx !== 0 && p.pos.distanceTo(this.ball.pos) < 0.92 && this.ball.pos.y < 1.1) {
+      // Close-range magnetic dribble control so the ball stays cleanly at your feet
+      const dribbleRadius = isControlledHuman ? 1.25 : 0.92;
+      if (idx !== 0 && p.pos.distanceTo(this.ball.pos) < dribbleRadius && this.ball.pos.y < 1.25) {
         const moveLen = p.vel.length();
-        const dirX = moveLen > 0.4 ? p.vel.x / moveLen : Math.sin(p.rotY);
-        const dirZ = moveLen > 0.4 ? p.vel.z / moveLen : Math.cos(p.rotY);
-        const dribbleSpeed = Math.max(4.5, moveLen * 1.18);
+        const dirX = moveLen > 0.35 ? p.vel.x / moveLen : Math.sin(p.rotY);
+        const dirZ = moveLen > 0.35 ? p.vel.z / moveLen : Math.cos(p.rotY);
+        if (isControlledHuman) {
+          // Gently keep ball positioned right in front of human player's boots
+          const targetBallX = p.pos.x + dirX * 0.62;
+          const targetBallZ = p.pos.z + dirZ * 0.62;
+          this.ball.pos.x += (targetBallX - this.ball.pos.x) * Math.min(1, dt * 14);
+          this.ball.pos.z += (targetBallZ - this.ball.pos.z) * Math.min(1, dt * 14);
+        }
+        const dribbleSpeed = Math.max(3.8, moveLen * 1.06);
         this.ball.vel.x = dirX * dribbleSpeed;
         this.ball.vel.z = dirZ * dribbleSpeed;
         this.ball.lastTouchIsHome = isHome;
@@ -1421,12 +1439,12 @@ export class GameEngine {
     p.pos.z = Math.max(-HALF_WIDTH - 2.5, Math.min(HALF_WIDTH + 2.5, p.pos.z));
 
     const spd = p.vel.length();
-    if (spd > 0.35 && !isTackling) {
+    if (spd > 0.3 && !isTackling) {
       const targetRot = Math.atan2(p.vel.x, p.vel.z);
       let diff = targetRot - p.rotY;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      p.rotY += diff * Math.min(1, dt * 10);
+      p.rotY += diff * Math.min(1, dt * 14);
     }
 
     p.meshHandle.group.position.copy(p.pos);

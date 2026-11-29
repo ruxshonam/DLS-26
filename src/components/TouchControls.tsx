@@ -74,6 +74,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engineRef }) => {
 
         <button
           onTouchStart={() => engineRef.current?.triggerTouchAction('through')}
+          onClick={() => engineRef.current?.triggerTouchAction('through')}
           className="w-13 h-13 rounded-full bg-indigo-600/85 active:scale-95 text-white text-[10px] font-black uppercase border border-white/30 shadow-lg"
         >
           Q PAS
@@ -81,6 +82,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engineRef }) => {
 
         <button
           onTouchStart={() => engineRef.current?.triggerTouchAction('switch')}
+          onClick={() => engineRef.current?.triggerTouchAction('switch')}
           className="w-13 h-13 rounded-full bg-slate-800/85 active:scale-95 text-slate-200 text-[10px] font-black uppercase border border-white/30 shadow-lg"
         >
           ALMASH
@@ -88,6 +90,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engineRef }) => {
 
         <button
           onTouchStart={() => engineRef.current?.triggerTouchAction('tackle')}
+          onClick={() => engineRef.current?.triggerTouchAction('tackle')}
           className="w-13 h-13 rounded-full bg-rose-600/90 active:scale-95 text-white text-[10px] font-black uppercase border border-white/30 shadow-lg"
         >
           PODKAT
@@ -95,6 +98,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engineRef }) => {
 
         <button
           onTouchStart={() => engineRef.current?.triggerTouchAction('pass')}
+          onClick={() => engineRef.current?.triggerTouchAction('pass')}
           className="w-13 h-13 rounded-full bg-sky-600/90 active:scale-95 text-white text-xs font-black uppercase border border-white/30 shadow-lg"
         >
           PAS
@@ -102,6 +106,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engineRef }) => {
 
         <button
           onTouchStart={() => engineRef.current?.triggerTouchAction('shoot', 0.8)}
+          onClick={() => engineRef.current?.triggerTouchAction('shoot', 0.8)}
           className="w-14 h-14 rounded-full bg-emerald-500/95 active:scale-95 text-slate-950 text-xs font-black uppercase border-2 border-white shadow-xl"
         >
           ZARBA
