@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import { TeamData, PlayerData, MarketPlayer } from '../types/game';
+import confetti from 'canvas-confetti';
 import {
   getCoins,
   saveCoins,
   getCoaches,
   addCoachFromRelease,
   getPlayerReleaseRewards,
+  getGiftCount,
+  consumeGift,
+  getBestMatchGoals,
   CoachInventory,
   DlsCardTier,
   getCardTier,
 } from '../data/clubEconomy';
 import { DlsPlayerCard } from './DlsPlayerCard';
 import { ReleasePlayerModal } from './ReleasePlayerModal';
-import { ShoppingBag, Users, Coins, Check, Search, Dumbbell, Wrench, Sparkles } from 'lucide-react';
+import { soundEngine } from '../audio/soundEngine';
+import { ShoppingBag, Users, Coins, Check, Search, Dumbbell, Wrench, Sparkles, Gift } from 'lucide-react';
 
 interface TransferMarketModalProps {
   userTeam: TeamData;
@@ -48,15 +53,36 @@ const GLOBAL_MARKET_PLAYERS: MarketPlayer[] = [
   { id: 'mkt_19', name: 'Pau Victor', team: 'Catalonia FC', position: 'ST', rating: 75, price: 2500, attributes: { pace: 79, shooting: 77, passing: 69, dribbling: 76, defending: 38, physical: 74 } },
 ];
 
+const GIFT_BONUS_NAMES: Record<DlsCardTier, { name: string; pos: PlayerData['position']; rating: number }[]> = {
+  kok: [
+    { name: 'Sherzod Nasrul', pos: 'LB', rating: 77 },
+    { name: 'Jamshid Iskan', pos: 'CM', rating: 78 },
+    { name: 'Bobur Abduxol', pos: 'ST', rating: 76 },
+  ],
+  sariq: [
+    { name: 'Federico Chies', pos: 'RW', rating: 84 },
+    { name: 'Nico William', pos: 'LW', rating: 86 },
+    { name: 'Josko Gvard', pos: 'CB', rating: 85 },
+  ],
+  ful: [
+    { name: 'Mohamed Saloh', pos: 'RW', rating: 91 },
+    { name: 'Virgil Van Dijk', pos: 'CB', rating: 90 },
+    { name: 'Lautaro Mart', pos: 'ST', rating: 91 },
+  ],
+};
+
 export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
   userTeam,
   onUpdateUserTeam,
   onOpenSquad,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'market' | 'mysquad'>('market');
+  const [activeTab, setActiveTab] = useState<'market' | 'mysquad' | 'gift'>('market');
   const [coins, setCoins] = useState<number>(() => getCoins());
   const [coaches, setCoaches] = useState<CoachInventory>(() => getCoaches());
+  const [giftCount, setGiftCount] = useState<number>(() => getGiftCount());
+  const [wonGiftCard, setWonGiftCard] = useState<PlayerData | null>(null);
+  const bestGoals = getBestMatchGoals();
   const [filterPos, setFilterPos] = useState<string>('all');
   const [filterTier, setFilterTier] = useState<'all' | DlsCardTier>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,6 +155,71 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
     }
 
     setReleaseCandidate(null);
+  };
+
+  const handleOpenGift = () => {
+    if (giftCount <= 0) {
+      showToast("Sovg'a ochish uchun bitta o'yinda kamida 10 ta gol urishingiz kerak!");
+      return;
+    }
+
+    // Randomly pick 1 of the 3 reward card tiers: 1 = Ko'k (<80), 2 = Sariq (80-89), 3 = Qora / Ful (90+)
+    const tiers: DlsCardTier[] = ['kok', 'sariq', 'ful'];
+    const chosenTier = tiers[Math.floor(Math.random() * tiers.length)];
+
+    const unownedFromMarket = GLOBAL_MARKET_PLAYERS.filter(
+      p => getCardTier(p.rating).tier === chosenTier && !userTeam.players.some(up => up.name === p.name)
+    );
+
+    let newGiftPlayer: PlayerData;
+    if (unownedFromMarket.length > 0) {
+      const picked = unownedFromMarket[Math.floor(Math.random() * unownedFromMarket.length)];
+      newGiftPlayer = {
+        id: `gift_${Date.now()}`,
+        name: picked.name,
+        number: Math.floor(10 + Math.random() * 88),
+        position: picked.position,
+        rating: picked.rating,
+        attributes: picked.attributes,
+        stamina: 100,
+      };
+    } else {
+      const bonusPool = GIFT_BONUS_NAMES[chosenTier];
+      const pick = bonusPool[Math.floor(Math.random() * bonusPool.length)];
+      const base = pick.rating - 3;
+      newGiftPlayer = {
+        id: `gift_${Date.now()}`,
+        name: pick.name,
+        number: Math.floor(10 + Math.random() * 88),
+        position: pick.pos,
+        rating: pick.rating,
+        attributes: {
+          pace: Math.min(99, base + 4),
+          shooting: Math.min(99, base + 3),
+          passing: Math.min(99, base + 2),
+          dribbling: Math.min(99, base + 4),
+          defending: Math.min(99, pick.pos === 'CB' ? base + 5 : base - 18),
+          physical: Math.min(99, base + 2),
+        },
+        stamina: 100,
+      };
+    }
+
+    const updatedTeam: TeamData = {
+      ...userTeam,
+      players: [...userTeam.players, newGiftPlayer],
+    };
+
+    const nextCount = consumeGift();
+    setGiftCount(nextCount);
+    setWonGiftCard(newGiftPlayer);
+    onUpdateUserTeam(updatedTeam);
+    soundEngine.playGoalCelebration();
+    confetti({ particleCount: 90, spread: 75, origin: { y: 0.55 } });
+
+    const tierTitle =
+      chosenTier === 'kok' ? "Ko'k karta" : chosenTier === 'sariq' ? 'Sariq karta' : 'Qora karta (90+ Ful)';
+    showToast(`Tabriklaymiz! Sovg'adan TEKINGA ${tierTitle} tushdi: ${newGiftPlayer.name} (${newGiftPlayer.rating})!`);
   };
 
   const toPlayerData = (mkt: MarketPlayer): PlayerData => ({
@@ -238,6 +329,16 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
             >
               <Users className="w-3.5 h-3.5" />
               <span>Mening Jamoam ({userTeam.players.length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('gift')}
+              className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-bold rounded-md transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'gift' ? 'bg-amber-500 text-slate-950 shadow' : 'text-amber-300 hover:text-white'
+              }`}
+            >
+              <Gift className="w-3.5 h-3.5" />
+              <span>Sovg&apos;a ({giftCount})</span>
             </button>
           </div>
 
@@ -368,6 +469,101 @@ export const TransferMarketModal: React.FC<TransferMarketModalProps> = ({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Tab 3: Sovg'a (Free Card Gift on 10+ Goals in a Single Match) */}
+        {activeTab === 'gift' && (
+          <div className="p-6 overflow-y-auto flex flex-col gap-5">
+            <div className="p-5 rounded-2xl bg-gradient-to-r from-amber-950/70 via-slate-950 to-indigo-950/70 border border-amber-400/50 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shrink-0">
+                  <Gift className="w-7 h-7" />
+                </div>
+                <div>
+                  <h3 className="font-athletic text-2xl font-black uppercase tracking-wider text-white">
+                    10 Ta Gol Sovg&apos;asi (Tekin Karta)
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    1 o&apos;yinda 10 ta gol ursangiz, 1 ta Sovg&apos;a beriladi! Ochganingizda quyidagi 3 ta kartadan biri tekinga tushadi.
+                  </p>
+                  <div className="text-xs text-amber-300 font-bold mt-1 font-mono-numbers">
+                    Mavjud sovg&apos;alar: {giftCount} ta · 1 o&apos;yindagi rekord: {bestGoals} / 10 gol
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleOpenGift}
+                disabled={giftCount <= 0}
+                className={`px-6 py-3 rounded-xl font-athletic text-lg font-black uppercase tracking-wider flex items-center gap-2 transition-all whitespace-nowrap shrink-0 shadow-xl ${
+                  giftCount > 0
+                    ? 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-slate-950 active:scale-95'
+                    : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                }`}
+              >
+                <Gift className="w-5 h-5" />
+                <span>{giftCount > 0 ? "Sovg'ani Ochish" : '10 ta gol urib oching'}</span>
+              </button>
+            </div>
+
+            {/* 3 Possible Free Card Rewards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-700 border-2 border-sky-300 shadow-lg flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-athletic text-xl font-black uppercase text-white">1. Ko&apos;k Karta</span>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 text-sky-300 text-xs font-mono-numbers font-black">&lt;80</span>
+                </div>
+                <p className="text-xs text-sky-100">
+                  Jamoangizga tekinga 1 ta ko&apos;k karta futbolchi qo&apos;shiladi.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-400 via-yellow-500 to-amber-600 border-2 border-yellow-200 shadow-lg flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-athletic text-xl font-black uppercase text-slate-950">2. Sariq Karta</span>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 text-yellow-300 text-xs font-mono-numbers font-black">80-89</span>
+                </div>
+                <p className="text-xs text-amber-950 font-semibold">
+                  Jamoangizga tekinga 1 ta sariq karta yulduz qo&apos;shiladi.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-zinc-950 via-neutral-900 to-amber-950 border-2 border-amber-400 shadow-lg flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-athletic text-xl font-black uppercase text-amber-200">3. Qora Karta</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-400 text-zinc-950 text-xs font-mono-numbers font-black">90+ FUL</span>
+                </div>
+                <p className="text-xs text-amber-200/90">
+                  Jamoangizga tekinga 1 ta afsonaviy qora (Ful) karta tushadi!
+                </p>
+              </div>
+            </div>
+
+            {/* Revealed Gift Card */}
+            {wonGiftCard && (
+              <div className="p-5 rounded-2xl bg-slate-950/95 border-2 border-amber-400 flex flex-col sm:flex-row items-center gap-5 shadow-2xl">
+                <div className="w-full sm:w-72 shrink-0">
+                  <DlsPlayerCard
+                    player={wonGiftCard}
+                    clubTag={userTeam.name}
+                    primaryColor={userTeam.primaryColor}
+                    secondaryColor={userTeam.secondaryColor}
+                  />
+                </div>
+                <div className="flex flex-col gap-2 text-center sm:text-left">
+                  <span className="text-xs font-black uppercase tracking-widest text-amber-400">
+                    Sovg&apos;adan Tekinga Chiqdi!
+                  </span>
+                  <h4 className="font-athletic text-3xl font-black uppercase text-white">
+                    {wonGiftCard.name} ({wonGiftCard.rating} OVR)
+                  </h4>
+                  <p className="text-xs text-slate-300">
+                    Bu futbolchi bepul ravishda tarkibingizga qo&apos;shildi. Uni &quot;Tarkib &amp; Kuchaytirish&quot; bo&apos;limidan asosiy tarkibga tushirishingiz mumkin!
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

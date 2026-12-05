@@ -270,3 +270,53 @@ export function applyCoachUpgrade(
     },
   };
 }
+
+const GIFT_COUNT_KEY = 'dls3d_gift_count';
+const BEST_GOALS_KEY = 'dls3d_best_goals';
+
+export function getGiftCount(): number {
+  try {
+    const raw = localStorage.getItem(GIFT_COUNT_KEY);
+    if (raw !== null) {
+      const n = parseInt(raw, 10);
+      if (!Number.isNaN(n) && n >= 0) return n;
+    }
+  } catch {}
+  return 0;
+}
+
+export function saveGiftCount(count: number): number {
+  const safe = Math.max(0, Math.round(count));
+  try {
+    localStorage.setItem(GIFT_COUNT_KEY, String(safe));
+  } catch {}
+  return safe;
+}
+
+export function addGift(amount = 1): number {
+  return saveGiftCount(getGiftCount() + amount);
+}
+
+export function consumeGift(): number {
+  return saveGiftCount(Math.max(0, getGiftCount() - 1));
+}
+
+export function getBestMatchGoals(): number {
+  try {
+    const raw = localStorage.getItem(BEST_GOALS_KEY);
+    if (raw !== null) {
+      const n = parseInt(raw, 10);
+      if (!Number.isNaN(n) && n >= 0) return n;
+    }
+  } catch {}
+  return 0;
+}
+
+export function recordMatchGoals(goals: number): number {
+  const best = Math.max(getBestMatchGoals(), Math.max(0, Math.round(goals)));
+  try {
+    localStorage.setItem(BEST_GOALS_KEY, String(best));
+  } catch {}
+  return best;
+}
+

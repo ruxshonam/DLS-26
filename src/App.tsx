@@ -15,7 +15,7 @@ import {
   TournamentState,
 } from './types/game';
 import { getCustomClub, getSavedUserTeam, INITIAL_TEAMS, saveUserTeam } from './data/teamsData';
-import { addCoins, addMatchCoachProgress } from './data/clubEconomy';
+import { addCoins, addGift, addMatchCoachProgress, recordMatchGoals } from './data/clubEconomy';
 import { GameEngine } from './game/gameEngine';
 import { MainMenu } from './components/MainMenu';
 import { ScoreboardHUD } from './components/ScoreboardHUD';
@@ -127,6 +127,8 @@ export default function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [summaryType, setSummaryType] = useState<'halftime' | 'fulltime' | null>(null);
   const [matchReward, setMatchReward] = useState<{ coins: number; fitsecPct: number; technacolPct: number } | null>(null);
+  const [giftUnlockedThisMatch, setGiftUnlockedThisMatch] = useState(false);
+  const giftAwardedThisMatchRef = useRef(false);
 
   // 5-Round Penalty State
   const [penaltyState, setPenaltyState] = useState<PenaltyKickerState | null>(null);
@@ -238,6 +240,8 @@ export default function App() {
       setPeriodStatus(mode === 'penalty' ? 'PENALTILAR' : '1-TAYM');
       setSummaryType(null);
       setMatchReward(null);
+      setGiftUnlockedThisMatch(false);
+      giftAwardedThisMatchRef.current = false;
       setIsPaused(false);
       setGoalBanner(null);
       setFoulBanner(null);
@@ -265,7 +269,16 @@ export default function App() {
       settings,
       onlineRole,
       {
-        onScoreUpdate: s => setStats(s),
+        onScoreUpdate: s => {
+          setStats(s);
+          const userGoals = onlineRole === 'guest' ? s.awayScore : s.homeScore;
+          recordMatchGoals(userGoals);
+          if (userGoals >= 10 && !giftAwardedThisMatchRef.current) {
+            giftAwardedThisMatchRef.current = true;
+            addGift(1);
+            setGiftUnlockedThisMatch(true);
+          }
+        },
         onTimeUpdate: (min, h, status) => {
           setMatchMinute(min);
           setHalf(h);
@@ -515,6 +528,7 @@ export default function App() {
           stats={stats}
           penaltyState={penaltyState}
           matchReward={matchReward}
+          giftUnlocked={giftUnlockedThisMatch}
           onContinueSecondHalf={() => {
             setSummaryType(null);
             engineRef.current?.resumeSecondHalf();

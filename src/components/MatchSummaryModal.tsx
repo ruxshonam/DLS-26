@@ -1,6 +1,6 @@
 import React from 'react';
 import { MatchStats, PenaltyKickerState, TeamData } from '../types/game';
-import { Coins, Dumbbell, Home, Play, RotateCcw, Trophy, Wrench } from 'lucide-react';
+import { Coins, Dumbbell, Gift, Home, Play, RotateCcw, Trophy, Wrench } from 'lucide-react';
 
 interface MatchSummaryModalProps {
   type: 'halftime' | 'fulltime';
@@ -9,6 +9,7 @@ interface MatchSummaryModalProps {
   stats: MatchStats;
   penaltyState?: PenaltyKickerState | null;
   matchReward?: { coins: number; fitsecPct: number; technacolPct: number } | null;
+  giftUnlocked?: boolean;
   onContinueSecondHalf?: () => void;
   onReplay: () => void;
   onBackToMenu: () => void;
@@ -21,6 +22,7 @@ export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
   stats,
   penaltyState,
   matchReward,
+  giftUnlocked,
   onContinueSecondHalf,
   onReplay,
   onBackToMenu,
@@ -115,6 +117,13 @@ export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
                 <Wrench className="w-4 h-4" />
                 <span>+{matchReward.technacolPct}% Technacol</span>
               </div>
+            </div>
+          )}
+
+          {type === 'fulltime' && giftUnlocked && (
+            <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/20 via-yellow-500/20 to-amber-500/20 border border-amber-400 text-xs font-black text-amber-200 flex items-center justify-center gap-2 text-center">
+              <Gift className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>10+ gol urdingiz! Transfer Bozorida 1 ta TEKIN Sovg&apos;a (Ko&apos;k / Sariq / Qora karta) ochildi!</span>
             </div>
           )}
 
