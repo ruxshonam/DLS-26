@@ -19,6 +19,99 @@ export interface OnlineStateSnapshot {
   periodStatus: string;
 }
 
+export interface SavedFriend {
+  accountId: string;
+  accountName: string;
+  flag: string;
+  team: TeamData;
+  addedAt: number;
+}
+
+export const FLAG_OPTIONS: { code: string; label: string }[] = [
+  { code: 'UZ', label: "O'zbekiston" },
+  { code: 'TR', label: 'Turkiya' },
+  { code: 'BR', label: 'Braziliya' },
+  { code: 'AR', label: 'Argentina' },
+  { code: 'ES', label: 'Ispaniya' },
+  { code: 'EN', label: 'Angliya' },
+  { code: 'FR', label: 'Fransiya' },
+  { code: 'DE', label: 'Germaniya' },
+];
+
+const ACCOUNT_ID_KEY = 'dls3d_account_id';
+const ACCOUNT_NAME_KEY = 'dls3d_account_name';
+const ACCOUNT_FLAG_KEY = 'dls3d_account_flag';
+const SAVED_FRIENDS_KEY = 'dls3d_saved_friends';
+
+export function getMyAccountId(): string {
+  try {
+    const existing = localStorage.getItem(ACCOUNT_ID_KEY);
+    if (existing) return existing;
+    const created = `acc_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    localStorage.setItem(ACCOUNT_ID_KEY, created);
+    return created;
+  } catch {
+    return 'acc_default';
+  }
+}
+
+export function getMyAccountName(fallbackTeamName: string): string {
+  try {
+    const saved = localStorage.getItem(ACCOUNT_NAME_KEY);
+    if (saved && saved.trim()) return saved;
+  } catch {}
+  return fallbackTeamName;
+}
+
+export function saveMyAccountName(name: string) {
+  try {
+    localStorage.setItem(ACCOUNT_NAME_KEY, name.trim());
+  } catch {}
+}
+
+export function getMyFlag(): string {
+  try {
+    const saved = localStorage.getItem(ACCOUNT_FLAG_KEY);
+    if (saved) return saved;
+  } catch {}
+  return 'UZ';
+}
+
+export function saveMyFlag(flag: string) {
+  try {
+    localStorage.setItem(ACCOUNT_FLAG_KEY, flag);
+  } catch {}
+}
+
+export function getSavedFriends(): SavedFriend[] {
+  try {
+    const raw = localStorage.getItem(SAVED_FRIENDS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function saveSavedFriends(friends: SavedFriend[]): SavedFriend[] {
+  try {
+    localStorage.setItem(SAVED_FRIENDS_KEY, JSON.stringify(friends));
+  } catch {}
+  return friends;
+}
+
+export function addOrUpdateSavedFriend(friend: SavedFriend): SavedFriend[] {
+  const list = getSavedFriends().filter(f => f.accountId !== friend.accountId);
+  const next = [friend, ...list];
+  return saveSavedFriends(next);
+}
+
+export function removeSavedFriend(accountId: string): SavedFriend[] {
+  const next = getSavedFriends().filter(f => f.accountId !== accountId);
+  return saveSavedFriends(next);
+}
+
 type MessageHandler = (msg: any) => void;
 
 class OnlineMatchClient {
@@ -71,6 +164,10 @@ class OnlineMatchClient {
             this.remoteTeam = msg.hostTeam;
           } else if (msg.type === 'guest_joined') {
             this.remoteTeam = msg.guestTeam;
+          } else if (msg.type === 'friend_match_start') {
+            this.role = msg.role;
+            this.roomId = msg.roomId;
+            this.remoteTeam = msg.opponentTeam;
           }
           this.listeners.forEach(cb => cb(msg));
         } catch {}
@@ -109,6 +206,57 @@ class OnlineMatchClient {
     return () => {
       this.listeners.delete(handler);
     };
+  }
+
+  public async registerPresence(team: TeamData, inFrendmatch: boolean) {
+    await this.connect();
+    this.ws?.send(
+      JSON.stringify({
+        type: 'register_presence',
+        accountId: getMyAccountId(),
+        accountName: getMyAccountName(team.name),
+        flag: getMyFlag(),
+        team,
+        inFrendmatch,
+      })
+    );
+  }
+
+  public async checkFriends(friendIds: string[]) {
+    await this.connect();
+    this.ws?.send(JSON.stringify({ type: 'check_friends', friendIds }));
+  }
+
+  public async createThreeDigitCode(team: TeamData) {
+    await this.connect();
+    this.ws?.send(
+      JSON.stringify({
+        type: 'create_code_3',
+        accountId: getMyAccountId(),
+        accountName: getMyAccountName(team.name),
+        flag: getMyFlag(),
+        team,
+      })
+    );
+  }
+
+  public async lookupThreeDigitCode(code: string) {
+    await this.connect();
+    this.ws?.send(JSON.stringify({ type: 'lookup_code_3', code: code.trim() }));
+  }
+
+  public async connectToFriend(targetAccountId: string, myTeam: TeamData) {
+    await this.connect();
+    this.ws?.send(
+      JSON.stringify({
+        type: 'connect_friend',
+        targetAccountId,
+        fromAccountId: getMyAccountId(),
+        fromName: getMyAccountName(myTeam.name),
+        fromFlag: getMyFlag(),
+        fromTeam: myTeam,
+      })
+    );
   }
 
   public async createRoom(team: TeamData) {

@@ -30,6 +30,7 @@ import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { FriendMatchModal } from './components/FriendMatchModal';
 import { soundEngine } from './audio/soundEngine';
 import { commentatorEngine } from './audio/commentatorEngine';
+import { onlineMatchClient } from './network/onlineMatchClient';
 
 const DEFAULT_SETTINGS: GameSettings = {
   cameraMode: 'broadcast',
@@ -141,6 +142,18 @@ export default function App() {
       localStorage.setItem('dls3d_settings', JSON.stringify(settings));
     } catch {}
   }, [settings]);
+
+  // Keep player's online presence registered so friends see green/red status & can connect directly
+  useEffect(() => {
+    if (activeMode !== 'menu') return;
+    onlineMatchClient.registerPresence(userTeam, showFriendModal).catch(() => {});
+    const unsub = onlineMatchClient.subscribe(msg => {
+      if (msg.type === 'friend_match_start' && !showFriendModal) {
+        launchMatch('friend', msg.opponentTeam || opponentTeam, msg.role);
+      }
+    });
+    return () => unsub();
+  }, [activeMode, showFriendModal, userTeam, opponentTeam]);
 
   const handleUpdateUserTeam = useCallback((updated: TeamData) => {
     setUserTeam(updated);

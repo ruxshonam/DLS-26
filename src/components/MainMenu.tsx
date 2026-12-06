@@ -407,10 +407,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <Wifi className="w-7 h-7 text-emerald-400" />
             <div>
               <div className="font-athletic text-xl font-black uppercase text-white">
-                Do&apos;stlar (Onlayn)
+                Frendmatch
               </div>
               <div className="text-xs text-slate-400">
-                Kod orqali masofadan o&apos;ynash
+                3 raqamli kod · Do&apos;stlar bilan onlayn
               </div>
             </div>
           </button>

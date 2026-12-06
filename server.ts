@@ -13,7 +13,6 @@ const wss = new WebSocketServer({ server });
 
 app.use(express.json());
 
-// In-memory room manager for Friend Matches
 interface Room {
   id: string;
   host: WebSocket;
@@ -22,17 +21,230 @@ interface Room {
   guestTeam?: unknown;
 }
 
+interface OnlineAccountEntry {
+  accountId: string;
+  accountName: string;
+  flag: string;
+  team: unknown;
+  inFrendmatch: boolean;
+  ws: WebSocket;
+}
+
+interface ThreeDigitCodeEntry {
+  code: string;
+  accountId: string;
+  accountName: string;
+  flag: string;
+  team: unknown;
+  ws: WebSocket;
+  expiresAt: number;
+}
+
 const rooms = new Map<string, Room>();
+const onlineAccounts = new Map<string, OnlineAccountEntry>();
+const threeDigitCodes = new Map<string, ThreeDigitCodeEntry>();
+const wsRooms = new Map<WebSocket, string>();
+const wsAccounts = new Map<WebSocket, string>();
+
+const CODE_TTL_MS = 4 * 60 * 1000; // 4 minutes
+
+function pruneExpiredCodes() {
+  const now = Date.now();
+  for (const [code, entry] of threeDigitCodes.entries()) {
+    if (now > entry.expiresAt || entry.ws.readyState !== WebSocket.OPEN) {
+      threeDigitCodes.delete(code);
+    }
+  }
+}
+
+function broadcastPresenceUpdate(accountId: string, online: boolean, inFrendmatch: boolean, accountName?: string, flag?: string, team?: unknown) {
+  const payload = JSON.stringify({
+    type: 'presence_update',
+    accountId,
+    online,
+    inFrendmatch,
+    accountName,
+    flag,
+    team,
+  });
+  wss.clients.forEach(client => {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(payload);
+    }
+  });
+}
 
 wss.on('connection', (ws: WebSocket) => {
-  let userRoomId: string | null = null;
-
   ws.on('message', (data: string) => {
     try {
       const msg = JSON.parse(data.toString());
 
       if (msg.type === 'ping') {
         ws.send(JSON.stringify({ type: 'pong' }));
+        return;
+      }
+
+      if (msg.type === 'register_presence') {
+        const accountId = String(msg.accountId || '').trim();
+        if (!accountId) return;
+        const entry: OnlineAccountEntry = {
+          accountId,
+          accountName: String(msg.accountName || 'Player'),
+          flag: String(msg.flag || 'UZ'),
+          team: msg.team,
+          inFrendmatch: Boolean(msg.inFrendmatch),
+          ws,
+        };
+        onlineAccounts.set(accountId, entry);
+        wsAccounts.set(ws, accountId);
+        broadcastPresenceUpdate(accountId, true, entry.inFrendmatch, entry.accountName, entry.flag, entry.team);
+        return;
+      }
+
+      if (msg.type === 'check_friends') {
+        const friendIds = Array.isArray(msg.friendIds) ? msg.friendIds : [];
+        const statuses: Record<string, { online: boolean; inFrendmatch: boolean; accountName?: string; flag?: string; team?: unknown }> = {};
+        for (const fid of friendIds) {
+          const entry = onlineAccounts.get(String(fid));
+          const isOnline = Boolean(entry && entry.ws.readyState === WebSocket.OPEN);
+          statuses[String(fid)] = isOnline && entry
+            ? {
+                online: true,
+                inFrendmatch: entry.inFrendmatch,
+                accountName: entry.accountName,
+                flag: entry.flag,
+                team: entry.team,
+              }
+            : { online: false, inFrendmatch: false };
+        }
+        ws.send(JSON.stringify({ type: 'friends_status', statuses }));
+        return;
+      }
+
+      if (msg.type === 'create_code_3') {
+        pruneExpiredCodes();
+        // Remove any previous active code belonging to this socket/account
+        for (const [oldCode, entry] of threeDigitCodes.entries()) {
+          if (entry.ws === ws || entry.accountId === msg.accountId) {
+            threeDigitCodes.delete(oldCode);
+          }
+        }
+
+        let code = '';
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const candidate = String(Math.floor(100 + Math.random() * 900));
+          if (!threeDigitCodes.has(candidate)) {
+            code = candidate;
+            break;
+          }
+        }
+        if (!code) {
+          code = String(Math.floor(100 + Math.random() * 900));
+        }
+
+        const expiresAt = Date.now() + CODE_TTL_MS;
+        const accountId = String(msg.accountId || `acc_${Date.now()}`);
+        const accountName = String(msg.accountName || 'Player');
+        const flag = String(msg.flag || 'UZ');
+
+        onlineAccounts.set(accountId, {
+          accountId,
+          accountName,
+          flag,
+          team: msg.team,
+          inFrendmatch: true,
+          ws,
+        });
+        wsAccounts.set(ws, accountId);
+
+        threeDigitCodes.set(code, {
+          code,
+          accountId,
+          accountName,
+          flag,
+          team: msg.team,
+          ws,
+          expiresAt,
+        });
+
+        ws.send(JSON.stringify({ type: 'code_3_created', code, expiresAt }));
+        broadcastPresenceUpdate(accountId, true, true, accountName, flag, msg.team);
+        return;
+      }
+
+      if (msg.type === 'lookup_code_3') {
+        pruneExpiredCodes();
+        const code = String(msg.code || '').trim();
+        const entry = threeDigitCodes.get(code);
+        if (!entry || Date.now() > entry.expiresAt || entry.ws.readyState !== WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'code_3_error',
+              message: "3 raqamli kod topilmadi yoki 4 daqiqalik vaqti tugagan!",
+            })
+          );
+          return;
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 'code_3_found',
+            friend: {
+              accountId: entry.accountId,
+              accountName: entry.accountName,
+              flag: entry.flag,
+              team: entry.team,
+              online: true,
+              inFrendmatch: true,
+            },
+          })
+        );
+        return;
+      }
+
+      if (msg.type === 'connect_friend') {
+        const targetId = String(msg.targetAccountId || '');
+        const targetEntry = onlineAccounts.get(targetId);
+
+        if (!targetEntry || targetEntry.ws.readyState !== WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'error',
+              message: "Do'stingiz hozir oflayn (Qizil nuqta). O'yinga kirishini kuting.",
+            })
+          );
+          return;
+        }
+
+        const roomId = Math.floor(100000 + Math.random() * 900000).toString();
+        rooms.set(roomId, {
+          id: roomId,
+          host: targetEntry.ws,
+          guest: ws,
+          hostTeam: targetEntry.team,
+          guestTeam: msg.fromTeam,
+        });
+        wsRooms.set(targetEntry.ws, roomId);
+        wsRooms.set(ws, roomId);
+
+        targetEntry.ws.send(
+          JSON.stringify({
+            type: 'friend_match_start',
+            role: 'host',
+            roomId,
+            opponentTeam: msg.fromTeam,
+            opponentName: msg.fromName,
+          })
+        );
+        ws.send(
+          JSON.stringify({
+            type: 'friend_match_start',
+            role: 'guest',
+            roomId,
+            opponentTeam: targetEntry.team,
+            opponentName: targetEntry.accountName,
+          })
+        );
         return;
       }
 
@@ -43,7 +255,7 @@ wss.on('connection', (ws: WebSocket) => {
           host: ws,
           hostTeam: msg.team,
         });
-        userRoomId = roomId;
+        wsRooms.set(ws, roomId);
         ws.send(JSON.stringify({ type: 'room_created', roomId, role: 'host' }));
       } else if (msg.type === 'join_room') {
         const room = rooms.get(msg.roomId);
@@ -57,13 +269,14 @@ wss.on('connection', (ws: WebSocket) => {
         }
         room.guest = ws;
         room.guestTeam = msg.team;
-        userRoomId = msg.roomId;
+        wsRooms.set(ws, msg.roomId);
 
         ws.send(JSON.stringify({ type: 'room_joined', roomId: msg.roomId, role: 'guest', hostTeam: room.hostTeam }));
         if (room.host.readyState === WebSocket.OPEN) {
           room.host.send(JSON.stringify({ type: 'guest_joined', guestTeam: msg.team }));
         }
       } else if (msg.type === 'relay') {
+        const userRoomId = wsRooms.get(ws);
         if (userRoomId && rooms.has(userRoomId)) {
           const room = rooms.get(userRoomId)!;
           const target = ws === room.host ? room.guest : room.host;
@@ -78,14 +291,32 @@ wss.on('connection', (ws: WebSocket) => {
   });
 
   ws.on('close', () => {
+    const accountId = wsAccounts.get(ws);
+    if (accountId) {
+      const current = onlineAccounts.get(accountId);
+      if (current && current.ws === ws) {
+        onlineAccounts.delete(accountId);
+        broadcastPresenceUpdate(accountId, false, false);
+      }
+      wsAccounts.delete(ws);
+    }
+
+    for (const [code, entry] of threeDigitCodes.entries()) {
+      if (entry.ws === ws) {
+        threeDigitCodes.delete(code);
+      }
+    }
+
+    const userRoomId = wsRooms.get(ws);
     if (userRoomId && rooms.has(userRoomId)) {
       const room = rooms.get(userRoomId)!;
       const other = ws === room.host ? room.guest : room.host;
       if (other && other.readyState === WebSocket.OPEN) {
-        other.send(JSON.stringify({ type: 'peer_disconnected' }));
+        other.send(JSON.stringify({ type: 'opponent_disconnected' }));
       }
       rooms.delete(userRoomId);
     }
+    wsRooms.delete(ws);
   });
 });
 
@@ -107,8 +338,8 @@ app.get('/sitemap.xml', (req, res) => {
 </urlset>`);
 });
 
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', activeRooms: rooms.size });
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', activeRooms: rooms.size, onlineUsers: onlineAccounts.size });
 });
 
 async function start() {
